@@ -1,6 +1,7 @@
 """
 SupplyGuard - SHAP Explainability Module
-Provides global and local explanations for ML predictions.
+Provides global and local explanations for ML predictions,
+plus a grounded, project-aware explainability chat.
 """
 
 import numpy as np
@@ -12,10 +13,13 @@ if TYPE_CHECKING:
     import plotly.graph_objects as go
 
 
+# =============================================================================
+# Availability check
+# =============================================================================
 def check_shap_available() -> bool:
     """Check if SHAP is available."""
     try:
-        import shap
+        import shap  # noqa: F401
         return True
     except ImportError:
         return False
@@ -30,16 +34,27 @@ def _select_output_values(shap_values: np.ndarray) -> np.ndarray:
     return values
 
 
-def compute_shap_values(model, X, feature_names: List[str],
-                        model_type: str = "tree") -> Optional[np.ndarray]:
+# =============================================================================
+# SHAP computation
+# =============================================================================
+def compute_shap_values(
+    model,
+    X,
+    feature_names: List[str],
+    model_type: str = "tree",
+) -> Optional[np.ndarray]:
     """
     Compute SHAP values for a model.
-    Returns None if SHAP is not available or fails.
 
-    Note: check_additivity=False is used for tree models because sklearn
+    Returns None if SHAP is unavailable or computation fails.
+
+    Notes
+    -----
+    `check_additivity=False` is used for tree models because sklearn
     pipelines (ColumnTransformer + Scaler + Tree) frequently trigger the
     strict additivity check due to floating-point rounding. The SHAP
-    values themselves remain correct.
+    values themselves remain correct — the check is only a numerical
+    guard, not a correctness check.
     """
     if not check_shap_available():
         st.warning("⚠️ SHAP library is not available. Install with: pip install shap")
@@ -48,14 +63,29 @@ def compute_shap_values(model, X, feature_names: List[str],
     try:
         import shap
 
-        X_frame = X.copy() if isinstance(X, pd.DataFrame) else pd.DataFrame(X, columns=feature_names)
+        X_frame = (
+            X.copy()
+            if isinstance(X, pd.DataFrame)
+            else pd.DataFrame(X, columns=feature_names)
+        )
         X_frame = X_frame.reindex(columns=feature_names)
 
         pipeline = model if hasattr(model, "named_steps") else None
-        actual_model = pipeline.named_steps.get("model", model) if pipeline is not None else model
-        X_model = pipeline[:-1].transform(X_frame) if pipeline is not None else X_frame.to_numpy()
+        actual_model = (
+            pipeline.named_steps.get("model", model)
+            if pipeline is not None
+            else model
+        )
+        X_model = (
+            pipeline[:-1].transform(X_frame)
+            if pipeline is not None
+            else X_frame.to_numpy()
+        )
+
         background_count = min(50, len(X_model))
-        background_indices = np.linspace(0, len(X_model) - 1, background_count, dtype=int)
+        background_indices = np.linspace(
+            0, len(X_model) - 1, background_count, dtype=int
+        )
         background = X_model[background_indices]
 
         if model_type == "tree":
@@ -66,12 +96,15 @@ def compute_shap_values(model, X, feature_names: List[str],
             )
             shap_values = explainer.shap_values(
                 X_model,
-                check_additivity=False,   # ← FIX: disable strict additivity check
+                check_additivity=False,  # ← disables strict additivity check
             )
             if isinstance(shap_values, list):
-                shap_values = shap_values[1] if len(shap_values) > 1 else shap_values[0]
+                shap_values = (
+                    shap_values[1] if len(shap_values) > 1 else shap_values[0]
+                )
             return _select_output_values(shap_values)
 
+        # Fallback: model-agnostic explainer
         def predict_output(values):
             frame = pd.DataFrame(values, columns=feature_names)
             if pipeline is not None:
@@ -87,13 +120,18 @@ def compute_shap_values(model, X, feature_names: List[str],
         )
         explanation = explainer(X_frame)
         return _select_output_values(explanation.values)
+
     except Exception as e:
         st.warning(f"⚠️ SHAP computation failed: {e}")
         return None
 
 
-def get_global_feature_importance(shap_values: np.ndarray,
-                                   feature_names: List[str]) -> pd.DataFrame:
+# =============================================================================
+# Global importance
+# =============================================================================
+def get_global_feature_importance(
+    shap_values: np.ndarray, feature_names: List[str]
+) -> pd.DataFrame:
     """Get global feature importance from SHAP values."""
     if shap_values is None:
         return pd.DataFrame()
@@ -104,8 +142,11 @@ def get_global_feature_importance(shap_values: np.ndarray,
 
     feature_axis = 1 if values.ndim > 1 else 0
     if values.shape[feature_axis] != len(feature_names):
-        matching_axes = [axis for axis, size in enumerate(values.shape)
-                         if size == len(feature_names)]
+        matching_axes = [
+            axis
+            for axis, size in enumerate(values.shape)
+            if size == len(feature_names)
+        ]
         if len(matching_axes) != 1:
             raise ValueError(
                 "SHAP values do not contain a uniquely identifiable feature axis "
@@ -113,19 +154,32 @@ def get_global_feature_importance(shap_values: np.ndarray,
             )
         feature_axis = matching_axes[0]
 
-    reduction_axes = tuple(axis for axis in range(values.ndim) if axis != feature_axis)
-    mean_abs = np.abs(values).mean(axis=reduction_axes) if reduction_axes else np.abs(values)
-    importance_df = pd.DataFrame({
-        "Feature": feature_names,
-        "Importance": mean_abs
-    }).sort_values("Importance", ascending=False).reset_index(drop=True)
+    reduction_axes = tuple(
+        axis for axis in range(values.ndim) if axis != feature_axis
+    )
+    mean_abs = (
+        np.abs(values).mean(axis=reduction_axes)
+        if reduction_axes
+        else np.abs(values)
+    )
+    importance_df = (
+        pd.DataFrame({"Feature": feature_names, "Importance": mean_abs})
+        .sort_values("Importance", ascending=False)
+        .reset_index(drop=True)
+    )
 
     return importance_df
 
 
-def explain_local_prediction(shap_values: np.ndarray, X_instance,
-                             feature_names: List[str],
-                             instance_idx: int = 0) -> pd.DataFrame:
+# =============================================================================
+# Local explanation
+# =============================================================================
+def explain_local_prediction(
+    shap_values: np.ndarray,
+    X_instance,
+    feature_names: List[str],
+    instance_idx: int = 0,
+) -> pd.DataFrame:
     """
     Get local explanation for a single prediction.
     Returns a DataFrame with feature contributions.
@@ -144,20 +198,32 @@ def explain_local_prediction(shap_values: np.ndarray, X_instance,
     else:
         actual_values = X_instance[instance_idx]
 
-    explanation_df = pd.DataFrame({
-        "Feature": feature_names,
-        "Actual_Value": actual_values,
-        "SHAP_Contribution": contributions,
-        "Direction": ["Increases Risk" if c > 0 else "Decreases Risk" for c in contributions],
-        "Abs_Contribution": np.abs(contributions)
-    }).sort_values("Abs_Contribution", ascending=False).reset_index(drop=True)
+    explanation_df = (
+        pd.DataFrame(
+            {
+                "Feature": feature_names,
+                "Actual_Value": actual_values,
+                "SHAP_Contribution": contributions,
+                "Direction": [
+                    "Increases Risk" if c > 0 else "Decreases Risk"
+                    for c in contributions
+                ],
+                "Abs_Contribution": np.abs(contributions),
+            }
+        )
+        .sort_values("Abs_Contribution", ascending=False)
+        .reset_index(drop=True)
+    )
 
     return explanation_df
 
 
-def generate_natural_language_explanation(explanation_df: pd.DataFrame,
-                                          risk_level: str,
-                                          top_n: int = 5) -> str:
+# =============================================================================
+# Natural language explanation
+# =============================================================================
+def generate_natural_language_explanation(
+    explanation_df: pd.DataFrame, risk_level: str, top_n: int = 5
+) -> str:
     """
     Generate natural-language explanation from SHAP values.
     Uses careful wording: "contributed to" not "caused".
@@ -175,8 +241,10 @@ def generate_natural_language_explanation(explanation_df: pd.DataFrame,
 
     if len(increasing) > 0:
         for _, row in increasing.iterrows():
-            text += f"- **{row['Feature']}** = {row['Actual_Value']:.2f} "
-            text += f"(contribution: +{row['SHAP_Contribution']:.4f})\n"
+            text += (
+                f"- **{row['Feature']}** = {row['Actual_Value']:.2f} "
+                f"(contribution: +{row['SHAP_Contribution']:.4f})\n"
+            )
     else:
         text += "- No features pushed risk upward significantly.\n"
 
@@ -184,8 +252,10 @@ def generate_natural_language_explanation(explanation_df: pd.DataFrame,
 
     if len(decreasing) > 0:
         for _, row in decreasing.iterrows():
-            text += f"- **{row['Feature']}** = {row['Actual_Value']:.2f} "
-            text += f"(contribution: {row['SHAP_Contribution']:.4f})\n"
+            text += (
+                f"- **{row['Feature']}** = {row['Actual_Value']:.2f} "
+                f"(contribution: {row['SHAP_Contribution']:.4f})\n"
+            )
     else:
         text += "- No features pushed risk downward significantly.\n"
 
@@ -195,11 +265,20 @@ def generate_natural_language_explanation(explanation_df: pd.DataFrame,
     return text
 
 
-def answer_explainability_chat(question: str, explanation_df: pd.DataFrame,
-                               probability: Optional[float] = None,
-                               global_importance: Optional[pd.DataFrame] = None) -> str:
+# =============================================================================
+# Chat logic
+# =============================================================================
+def answer_explainability_chat(
+    question: str,
+    explanation_df: pd.DataFrame,
+    probability: Optional[float] = None,
+    global_importance: Optional[pd.DataFrame] = None,
+) -> str:
     """Answer explainability questions or retrieve relevant project sources."""
-    normalized_question = question.lower()
+    if explanation_df is None or explanation_df.empty:
+        return "I don't have an explanation loaded yet. Load a dataset and select a sample first."
+
+    normalized_question = question.lower().strip()
     positive = explanation_df[explanation_df["SHAP_Contribution"] > 0].head(3)
     negative = explanation_df[explanation_df["SHAP_Contribution"] < 0].head(3)
 
@@ -207,99 +286,278 @@ def answer_explainability_chat(question: str, explanation_df: pd.DataFrame,
         if rows.empty:
             return "no features in this explanation"
         return ", ".join(
-            f"{row['Feature']} ({row['SHAP_Contribution']:+.3f})"
+            f"**{row['Feature']}** ({row['SHAP_Contribution']:+.3f})"
             for _, row in rows.iterrows()
         )
 
+    # --- Causality guard ---
     if any(term in normalized_question for term in ("cause", "caused", "causal")):
-        return "No. SHAP shows how the model used each feature; it does not show that a feature caused the risk."
+        return (
+            "No. SHAP shows how the model used each feature; it does not show "
+            "that a feature caused the risk. Explanations describe model behavior, "
+            "not real-world causation."
+        )
 
+    # --- Global importance ---
     if "global" in normalized_question or "overall" in normalized_question:
         if global_importance is not None and not global_importance.empty:
             top_features = global_importance.head(5)
             summary = ", ".join(
-                f"{row['Feature']} ({row['Importance']:.3f})"
+                f"**{row['Feature']}** ({row['Importance']:.3f})"
                 for _, row in top_features.iterrows()
             )
             return (
-                f"The strongest global contributors by mean absolute SHAP value are {summary}. "
-                "Global importance summarizes magnitude across samples, not contribution direction for this one record."
+                f"The strongest global contributors by mean absolute SHAP value "
+                f"are: {summary}.\n\n"
+                "Global importance summarizes **magnitude** across samples, "
+                "not contribution direction for this single record."
             )
-        return "Global importance summarizes average absolute SHAP contributions across the analyzed samples."
+        return (
+            "Global importance summarizes average absolute SHAP contributions "
+            "across the analyzed samples."
+        )
 
-    if any(term in normalized_question for term in ("probability", "confidence", "score")):
+    # --- Probability / confidence ---
+    if any(
+        term in normalized_question
+        for term in ("probability", "confidence", "score")
+    ):
         if probability is None:
             return "A probability score is not available for this sample."
         return (
-            f"The model reports {probability:.1%} for this sample. This is a model estimate, not a guarantee; "
-            "it should not be treated as calibrated without a separate calibration evaluation."
+            f"The model reports **{probability:.1%}** for this sample.\n\n"
+            "This is a model estimate, not a guarantee. It should not be treated "
+            "as calibrated without a separate calibration evaluation."
         )
 
-    if any(term in normalized_question for term in ("increase", "higher", "raise", "upward", "positive")):
-        return f"The strongest upward contributions are {describe(positive)}."
+    # --- Upward contributions ---
+    if any(
+        term in normalized_question
+        for term in ("increase", "higher", "raise", "upward", "positive")
+    ):
+        return f"The strongest upward contributions are: {describe(positive)}."
 
-    if any(term in normalized_question for term in ("decrease", "lower", "reduce", "downward", "negative")):
-        return f"The strongest downward contributions are {describe(negative)}."
+    # --- Downward contributions ---
+    if any(
+        term in normalized_question
+        for term in ("decrease", "lower", "reduce", "downward", "negative")
+    ):
+        return f"The strongest downward contributions are: {describe(negative)}."
 
-    if any(term in normalized_question for term in ("shap", "contribution", "mean", "value", "sign")):
+    # --- SHAP concept ---
+    if any(
+        term in normalized_question
+        for term in ("shap", "contribution", "mean", "value", "sign")
+    ):
         return (
-            "A SHAP contribution describes how a feature shifts the model output relative to its baseline. "
-            "The sign shows direction; the numeric units depend on the model and explainer and are not automatically percentage points."
+            "A **SHAP contribution** describes how a feature shifts the model "
+            "output relative to its baseline.\n\n"
+            "- The **sign** shows direction (+ raises risk, − lowers risk)\n"
+            "- The **magnitude** shows strength of influence\n"
+            "- Units depend on the model and explainer — they are **not** automatically "
+            "percentage points"
         )
 
+    # --- Project knowledge lookup ---
     project_terms = (
-        "project", "module", "code", "architecture", "dataset", "preprocess", "forecast",
-        "stockout", "stock-out", "supplier", "warehouse", "anomaly", "sustainab", "experiment",
-        "application", "app", "algorithm", "technology", "train", "training",
+        "project", "module", "code", "architecture", "dataset", "preprocess",
+        "forecast", "stockout", "stock-out", "supplier", "warehouse", "anomaly",
+        "sustainab", "experiment", "application", "app", "algorithm",
+        "technology", "train", "training",
     )
     if any(term in normalized_question for term in project_terms):
-        from utils.project_knowledge import search_project_knowledge
+        try:
+            from utils.project_knowledge import search_project_knowledge
+            project_answer = search_project_knowledge(question)
+            if project_answer:
+                return project_answer
+        except Exception:
+            pass
 
+    # --- Does-not-modify guard ---
+    if any(
+        term in normalized_question
+        for term in ("change", "alter", "modify", "affect the prediction")
+    ):
+        return (
+            "No. This chat only **interprets** the displayed results. It does not "
+            "change the model, inputs, prediction, or SHAP values."
+        )
+
+    # --- Why / explain ---
+    if any(
+        term in normalized_question
+        for term in ("why", "explain", "prediction", "risk")
+    ):
+        return (
+            f"For this sample:\n\n"
+            f"- **Upward contributions:** {describe(positive)}\n"
+            f"- **Downward contributions:** {describe(negative)}\n\n"
+            "These explain the model output — not real-world causation."
+        )
+
+    # --- Final fallback ---
+    try:
+        from utils.project_knowledge import search_project_knowledge
         project_answer = search_project_knowledge(question)
         if project_answer:
             return project_answer
+    except Exception:
+        pass
 
-    if any(term in normalized_question for term in ("change", "alter", "modify", "affect the prediction")):
-        return "No. This chat only interprets the displayed results; it does not change the model, inputs, prediction, or SHAP values."
+    return (
+        "I couldn't find a relevant answer in the project files.\n\n"
+        "**Try asking about:**\n"
+        "- A project module (forecasting, stock-out, supplier risk, anomaly detection)\n"
+        "- SHAP values or feature contributions\n"
+        "- The dataset, preprocessing, or model training"
+    )
 
-    if any(term in normalized_question for term in ("why", "explain", "prediction", "risk")):
-        return (
-            f"For this sample, upward contributions include {describe(positive)}; "
-            f"downward contributions include {describe(negative)}. These explain the model output, not real-world causation."
+
+# =============================================================================
+# Chat UI
+# =============================================================================
+def render_chat_suggestions() -> Optional[str]:
+    """Render clickable suggestion chips. Returns the clicked prompt, or None."""
+    suggestions = [
+        "Why was this sample flagged?",
+        "Which features pushed risk upward?",
+        "What is a SHAP contribution?",
+        "Explain the demand forecasting module",
+        "How does supplier risk scoring work?",
+    ]
+
+    st.markdown("**💡 Quick questions:**")
+    cols = st.columns(len(suggestions))
+    for i, (col, suggestion) in enumerate(zip(cols, suggestions)):
+        with col:
+            if st.button(suggestion, key=f"suggest_{i}", use_container_width=True):
+                return suggestion
+    return None
+
+
+def render_explainability_chat(
+    explanation_df: pd.DataFrame,
+    probability: Optional[float] = None,
+    global_importance: Optional[pd.DataFrame] = None,
+) -> None:
+    """
+    Render the Explainability Chat UI.
+    Answers are grounded in project files and do not modify predictions.
+    """
+    st.markdown("### 🧠 Explainability Chat")
+    st.caption(
+        "Ask about this prediction or any SupplyGuard module. "
+        "Answers are grounded in project files and **do not modify predictions**."
+    )
+
+    # --- Session state init ---
+    if "explain_chat_history" not in st.session_state:
+        st.session_state.explain_chat_history = [
+            {
+                "role": "assistant",
+                "content": (
+                    "👋 Hi! I can help you understand this prediction, explain "
+                    "SHAP values, or look up how any SupplyGuard module works.\n\n"
+                    "**Try asking:**\n"
+                    "- *Why was this sample flagged as high risk?*\n"
+                    "- *Which features pushed the risk upward?*\n"
+                    "- *What does the demand forecasting module do?*\n"
+                    "- *How does SHAP explain the model?*\n"
+                    "- *What is a SHAP contribution?*"
+                ),
+            }
+        ]
+
+    # --- Render history ---
+    for message in st.session_state.explain_chat_history:
+        with st.chat_message(message["role"]):
+            st.markdown(message["content"])
+
+    # --- Suggestion chips (only if history is just the welcome message) ---
+    user_question: Optional[str] = None
+    if len(st.session_state.explain_chat_history) == 1:
+        user_question = render_chat_suggestions()
+
+    # --- Chat input ---
+    typed_question = st.chat_input(
+        "Ask about this prediction or any SupplyGuard module..."
+    )
+    if typed_question:
+        user_question = typed_question
+
+    # --- Handle question ---
+    if user_question:
+        st.session_state.explain_chat_history.append(
+            {"role": "user", "content": user_question}
+        )
+        with st.chat_message("user"):
+            st.markdown(user_question)
+
+        with st.chat_message("assistant"):
+            with st.spinner("Thinking..."):
+                answer = answer_explainability_chat(
+                    question=user_question,
+                    explanation_df=explanation_df,
+                    probability=probability,
+                    global_importance=global_importance,
+                )
+            st.markdown(answer)
+
+        st.session_state.explain_chat_history.append(
+            {"role": "assistant", "content": answer}
         )
 
-    from utils.project_knowledge import search_project_knowledge
+    # --- Footer ---
+    st.markdown("---")
 
-    project_answer = search_project_knowledge(question)
-    if project_answer:
-        return project_answer
-    return "I couldn't find a relevant answer in the project files. Try asking about a project module, model, dataset, or method."
+    col1, col2 = st.columns([3, 1])
+    with col1:
+        st.caption(
+            "🔒 **Note:** This chat interprets the displayed results only. "
+            "It does not alter the model, inputs, predictions, or SHAP values. "
+            "Explanations describe model behavior, not real-world causality."
+        )
+    with col2:
+        if st.button("🗑️ Clear chat", use_container_width=True):
+            st.session_state.explain_chat_history = [
+                st.session_state.explain_chat_history[0]
+            ]
+            st.rerun()
 
 
-def plot_local_explanation(explanation_df: pd.DataFrame,
-                           top_n: int = 10) -> 'go.Figure':
+# =============================================================================
+# Plotting
+# =============================================================================
+def plot_local_explanation(
+    explanation_df: pd.DataFrame, top_n: int = 10
+) -> "go.Figure":
     """Create a waterfall-style plot for local explanation."""
     import plotly.graph_objects as go
 
     top = explanation_df.head(top_n).sort_values("SHAP_Contribution")
 
-    colors = ["#e74c3c" if c > 0 else "#2ecc71" for c in top["SHAP_Contribution"]]
+    colors = [
+        "#e74c3c" if c > 0 else "#2ecc71" for c in top["SHAP_Contribution"]
+    ]
 
-    fig = go.Figure(go.Bar(
-        x=top["SHAP_Contribution"],
-        y=top["Feature"],
-        orientation="h",
-        marker_color=colors,
-        text=[f"{c:+.4f}" for c in top["SHAP_Contribution"]],
-        textposition="outside"
-    ))
+    fig = go.Figure(
+        go.Bar(
+            x=top["SHAP_Contribution"],
+            y=top["Feature"],
+            orientation="h",
+            marker_color=colors,
+            text=[f"{c:+.4f}" for c in top["SHAP_Contribution"]],
+            textposition="outside",
+        )
+    )
 
     fig.update_layout(
         title="Local Feature Contributions (SHAP)",
-        xaxis_label="SHAP Contribution",
+        xaxis_title="SHAP Contribution",
         yaxis_title="Feature",
         template="plotly_white",
-        height=max(400, len(top) * 30)
+        height=max(400, len(top) * 30),
     )
 
     return fig
