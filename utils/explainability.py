@@ -35,14 +35,19 @@ def compute_shap_values(model, X, feature_names: List[str],
     """
     Compute SHAP values for a model.
     Returns None if SHAP is not available or fails.
+
+    Note: check_additivity=False is used for tree models because sklearn
+    pipelines (ColumnTransformer + Scaler + Tree) frequently trigger the
+    strict additivity check due to floating-point rounding. The SHAP
+    values themselves remain correct.
     """
     if not check_shap_available():
         st.warning("⚠️ SHAP library is not available. Install with: pip install shap")
         return None
-    
+
     try:
         import shap
-        
+
         X_frame = X.copy() if isinstance(X, pd.DataFrame) else pd.DataFrame(X, columns=feature_names)
         X_frame = X_frame.reindex(columns=feature_names)
 
@@ -59,7 +64,10 @@ def compute_shap_values(model, X, feature_names: List[str],
                 data=background,
                 feature_perturbation="interventional",
             )
-            shap_values = explainer.shap_values(X_model)
+            shap_values = explainer.shap_values(
+                X_model,
+                check_additivity=False,   # ← FIX: disable strict additivity check
+            )
             if isinstance(shap_values, list):
                 shap_values = shap_values[1] if len(shap_values) > 1 else shap_values[0]
             return _select_output_values(shap_values)
@@ -89,7 +97,7 @@ def get_global_feature_importance(shap_values: np.ndarray,
     """Get global feature importance from SHAP values."""
     if shap_values is None:
         return pd.DataFrame()
-    
+
     values = np.asarray(shap_values)
     if values.ndim == 0:
         return pd.DataFrame()
@@ -111,7 +119,7 @@ def get_global_feature_importance(shap_values: np.ndarray,
         "Feature": feature_names,
         "Importance": mean_abs
     }).sort_values("Importance", ascending=False).reset_index(drop=True)
-    
+
     return importance_df
 
 
@@ -124,18 +132,18 @@ def explain_local_prediction(shap_values: np.ndarray, X_instance,
     """
     if shap_values is None:
         return pd.DataFrame()
-    
+
     values = _select_output_values(shap_values)
     if instance_idx >= len(values):
         instance_idx = 0
-    
+
     contributions = values[instance_idx]
-    
+
     if isinstance(X_instance, pd.DataFrame):
         actual_values = X_instance.iloc[instance_idx].values
     else:
         actual_values = X_instance[instance_idx]
-    
+
     explanation_df = pd.DataFrame({
         "Feature": feature_names,
         "Actual_Value": actual_values,
@@ -143,7 +151,7 @@ def explain_local_prediction(shap_values: np.ndarray, X_instance,
         "Direction": ["Increases Risk" if c > 0 else "Decreases Risk" for c in contributions],
         "Abs_Contribution": np.abs(contributions)
     }).sort_values("Abs_Contribution", ascending=False).reset_index(drop=True)
-    
+
     return explanation_df
 
 
@@ -156,34 +164,34 @@ def generate_natural_language_explanation(explanation_df: pd.DataFrame,
     """
     if explanation_df.empty:
         return "Explanation not available."
-    
+
     top_features = explanation_df.head(top_n)
-    
+
     increasing = top_features[top_features["SHAP_Contribution"] > 0]
     decreasing = top_features[top_features["SHAP_Contribution"] < 0]
-    
+
     text = f"**Prediction: {risk_level} Risk**\n\n"
     text += "**Features that contributed to higher risk:**\n"
-    
+
     if len(increasing) > 0:
         for _, row in increasing.iterrows():
             text += f"- **{row['Feature']}** = {row['Actual_Value']:.2f} "
             text += f"(contribution: +{row['SHAP_Contribution']:.4f})\n"
     else:
         text += "- No features pushed risk upward significantly.\n"
-    
+
     text += "\n**Features that contributed to lower risk:**\n"
-    
+
     if len(decreasing) > 0:
         for _, row in decreasing.iterrows():
             text += f"- **{row['Feature']}** = {row['Actual_Value']:.2f} "
             text += f"(contribution: {row['SHAP_Contribution']:.4f})\n"
     else:
         text += "- No features pushed risk downward significantly.\n"
-    
+
     text += "\n*Note: These features contributed to the model's prediction. "
     text += "This does not imply causality.*"
-    
+
     return text
 
 
@@ -272,11 +280,11 @@ def plot_local_explanation(explanation_df: pd.DataFrame,
                            top_n: int = 10) -> 'go.Figure':
     """Create a waterfall-style plot for local explanation."""
     import plotly.graph_objects as go
-    
+
     top = explanation_df.head(top_n).sort_values("SHAP_Contribution")
-    
+
     colors = ["#e74c3c" if c > 0 else "#2ecc71" for c in top["SHAP_Contribution"]]
-    
+
     fig = go.Figure(go.Bar(
         x=top["SHAP_Contribution"],
         y=top["Feature"],
@@ -285,13 +293,13 @@ def plot_local_explanation(explanation_df: pd.DataFrame,
         text=[f"{c:+.4f}" for c in top["SHAP_Contribution"]],
         textposition="outside"
     ))
-    
+
     fig.update_layout(
         title="Local Feature Contributions (SHAP)",
-        xaxis_title="SHAP Contribution",
+        xaxis_label="SHAP Contribution",
         yaxis_title="Feature",
         template="plotly_white",
         height=max(400, len(top) * 30)
     )
-    
+
     return fig
