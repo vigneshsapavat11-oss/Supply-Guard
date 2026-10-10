@@ -47,9 +47,6 @@ def compute_shap_values(
     """
     Compute SHAP values for a model.
     Returns None if SHAP is unavailable or computation fails.
-
-    Uses check_additivity=False for tree models to handle pipeline
-    floating-point rounding differences.
     """
     if not check_shap_available():
         st.warning("⚠️ SHAP library is not available. Install with: pip install shap")
@@ -280,7 +277,6 @@ def answer_explainability_chat(
             for _, row in rows.iterrows()
         )
 
-    # Causality guard
     if any(term in normalized_question for term in ("cause", "caused", "causal")):
         return (
             "No. SHAP shows how the model used each feature; it does not show "
@@ -288,7 +284,6 @@ def answer_explainability_chat(
             "not real-world causation."
         )
 
-    # Global importance
     if "global" in normalized_question or "overall" in normalized_question:
         if global_importance is not None and not global_importance.empty:
             top_features = global_importance.head(5)
@@ -307,7 +302,6 @@ def answer_explainability_chat(
             "across the analyzed samples."
         )
 
-    # Probability / confidence
     if any(
         term in normalized_question
         for term in ("probability", "confidence", "score")
@@ -320,21 +314,18 @@ def answer_explainability_chat(
             "as calibrated without a separate calibration evaluation."
         )
 
-    # Upward contributions
     if any(
         term in normalized_question
         for term in ("increase", "higher", "raise", "upward", "positive")
     ):
         return f"The strongest upward contributions are: {describe(positive)}."
 
-    # Downward contributions
     if any(
         term in normalized_question
         for term in ("decrease", "lower", "reduce", "downward", "negative")
     ):
         return f"The strongest downward contributions are: {describe(negative)}."
 
-    # SHAP concept
     if any(
         term in normalized_question
         for term in ("shap", "contribution", "mean", "value", "sign")
@@ -348,7 +339,6 @@ def answer_explainability_chat(
             "automatically percentage points"
         )
 
-    # Project knowledge lookup
     project_terms = (
         "project", "module", "code", "architecture", "dataset", "preprocess",
         "forecast", "stockout", "stock-out", "supplier", "warehouse", "anomaly",
@@ -364,7 +354,6 @@ def answer_explainability_chat(
         except Exception:
             pass
 
-    # Does-not-modify guard
     if any(
         term in normalized_question
         for term in ("change", "alter", "modify", "affect the prediction")
@@ -374,7 +363,6 @@ def answer_explainability_chat(
             "change the model, inputs, prediction, or SHAP values."
         )
 
-    # Why / explain
     if any(
         term in normalized_question
         for term in ("why", "explain", "prediction", "risk")
@@ -386,7 +374,6 @@ def answer_explainability_chat(
             "These explain the model output — not real-world causation."
         )
 
-    # Final fallback
     try:
         from utils.project_knowledge import search_project_knowledge
         project_answer = search_project_knowledge(question)
@@ -428,23 +415,26 @@ QUESTION_POOL: List[str] = [
 
 def render_all_question_chips(key_prefix: str = "q") -> Optional[str]:
     """
-    Render ALL 15 questions as clickable chips in a 3-column grid.
+    Render ALL 15 questions as clickable chips inside an expander.
     Returns the clicked question, or None.
     """
-    st.markdown("**💬 Ask any of these questions:**")
+    clicked: Optional[str] = None
 
-    # Arrange in 3-column grid
-    cols = st.columns(3)
-    for i, question in enumerate(QUESTION_POOL):
-        col = cols[i % 3]
-        with col:
-            if st.button(
-                question,
-                key=f"{key_prefix}_{i}",
-                use_container_width=True,
-            ):
-                return question
-    return None
+    with st.expander("💬 Ask a question (click to expand)", expanded=True):
+        st.caption("Pick any question below, or type your own at the bottom.")
+
+        cols = st.columns(3)
+        for i, question in enumerate(QUESTION_POOL):
+            col = cols[i % 3]
+            with col:
+                if st.button(
+                    question,
+                    key=f"{key_prefix}_{i}",
+                    use_container_width=True,
+                ):
+                    clicked = question
+
+    return clicked
 
 
 # =============================================================================
@@ -484,18 +474,16 @@ def render_explainability_chat(
             {"role": "assistant", "content": welcome}
         ]
 
-    # --- Render history ---
+    # --- Render chat history ---
     for message in st.session_state.explain_chat_history:
         with st.chat_message(message["role"]):
             st.markdown(message["content"])
 
-    # --- ALWAYS show all 15 questions (not just on first render) ---
+    # --- ALWAYS show all 15 questions ---
     user_question: Optional[str] = render_all_question_chips(key_prefix="q")
 
     # --- Chat input ---
-    typed_question = st.chat_input(
-        "Or type your own question..."
-    )
+    typed_question = st.chat_input("Or type your own question...")
     if typed_question:
         user_question = typed_question
 
