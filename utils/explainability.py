@@ -1,13 +1,14 @@
 """
 SupplyGuard - SHAP Explainability Module
 Provides global and local explanations for ML predictions,
-plus a grounded, project-aware explainability chat.
+plus a grounded, project-aware explainability chat with all 15 questions visible.
 """
+
+from typing import List, Optional, TYPE_CHECKING
 
 import numpy as np
 import pandas as pd
 import streamlit as st
-from typing import List, Optional, Dict, Any, TYPE_CHECKING
 
 if TYPE_CHECKING:
     import plotly.graph_objects as go
@@ -45,16 +46,10 @@ def compute_shap_values(
 ) -> Optional[np.ndarray]:
     """
     Compute SHAP values for a model.
-
     Returns None if SHAP is unavailable or computation fails.
 
-    Notes
-    -----
-    `check_additivity=False` is used for tree models because sklearn
-    pipelines (ColumnTransformer + Scaler + Tree) frequently trigger the
-    strict additivity check due to floating-point rounding. The SHAP
-    values themselves remain correct — the check is only a numerical
-    guard, not a correctness check.
+    Uses check_additivity=False for tree models to handle pipeline
+    floating-point rounding differences.
     """
     if not check_shap_available():
         st.warning("⚠️ SHAP library is not available. Install with: pip install shap")
@@ -96,7 +91,7 @@ def compute_shap_values(
             )
             shap_values = explainer.shap_values(
                 X_model,
-                check_additivity=False,  # ← disables strict additivity check
+                check_additivity=False,
             )
             if isinstance(shap_values, list):
                 shap_values = (
@@ -104,7 +99,6 @@ def compute_shap_values(
                 )
             return _select_output_values(shap_values)
 
-        # Fallback: model-agnostic explainer
         def predict_output(values):
             frame = pd.DataFrame(values, columns=feature_names)
             if pipeline is not None:
@@ -180,10 +174,7 @@ def explain_local_prediction(
     feature_names: List[str],
     instance_idx: int = 0,
 ) -> pd.DataFrame:
-    """
-    Get local explanation for a single prediction.
-    Returns a DataFrame with feature contributions.
-    """
+    """Get local explanation for a single prediction."""
     if shap_values is None:
         return pd.DataFrame()
 
@@ -224,15 +215,11 @@ def explain_local_prediction(
 def generate_natural_language_explanation(
     explanation_df: pd.DataFrame, risk_level: str, top_n: int = 5
 ) -> str:
-    """
-    Generate natural-language explanation from SHAP values.
-    Uses careful wording: "contributed to" not "caused".
-    """
+    """Generate natural-language explanation from SHAP values."""
     if explanation_df.empty:
         return "Explanation not available."
 
     top_features = explanation_df.head(top_n)
-
     increasing = top_features[top_features["SHAP_Contribution"] > 0]
     decreasing = top_features[top_features["SHAP_Contribution"] < 0]
 
@@ -276,7 +263,10 @@ def answer_explainability_chat(
 ) -> str:
     """Answer explainability questions or retrieve relevant project sources."""
     if explanation_df is None or explanation_df.empty:
-        return "I don't have an explanation loaded yet. Load a dataset and select a sample first."
+        return (
+            "I don't have an explanation loaded yet. Load a dataset and "
+            "select a sample first."
+        )
 
     normalized_question = question.lower().strip()
     positive = explanation_df[explanation_df["SHAP_Contribution"] > 0].head(3)
@@ -290,7 +280,7 @@ def answer_explainability_chat(
             for _, row in rows.iterrows()
         )
 
-    # --- Causality guard ---
+    # Causality guard
     if any(term in normalized_question for term in ("cause", "caused", "causal")):
         return (
             "No. SHAP shows how the model used each feature; it does not show "
@@ -298,7 +288,7 @@ def answer_explainability_chat(
             "not real-world causation."
         )
 
-    # --- Global importance ---
+    # Global importance
     if "global" in normalized_question or "overall" in normalized_question:
         if global_importance is not None and not global_importance.empty:
             top_features = global_importance.head(5)
@@ -317,7 +307,7 @@ def answer_explainability_chat(
             "across the analyzed samples."
         )
 
-    # --- Probability / confidence ---
+    # Probability / confidence
     if any(
         term in normalized_question
         for term in ("probability", "confidence", "score")
@@ -330,21 +320,21 @@ def answer_explainability_chat(
             "as calibrated without a separate calibration evaluation."
         )
 
-    # --- Upward contributions ---
+    # Upward contributions
     if any(
         term in normalized_question
         for term in ("increase", "higher", "raise", "upward", "positive")
     ):
         return f"The strongest upward contributions are: {describe(positive)}."
 
-    # --- Downward contributions ---
+    # Downward contributions
     if any(
         term in normalized_question
         for term in ("decrease", "lower", "reduce", "downward", "negative")
     ):
         return f"The strongest downward contributions are: {describe(negative)}."
 
-    # --- SHAP concept ---
+    # SHAP concept
     if any(
         term in normalized_question
         for term in ("shap", "contribution", "mean", "value", "sign")
@@ -354,11 +344,11 @@ def answer_explainability_chat(
             "output relative to its baseline.\n\n"
             "- The **sign** shows direction (+ raises risk, − lowers risk)\n"
             "- The **magnitude** shows strength of influence\n"
-            "- Units depend on the model and explainer — they are **not** automatically "
-            "percentage points"
+            "- Units depend on the model and explainer — they are **not** "
+            "automatically percentage points"
         )
 
-    # --- Project knowledge lookup ---
+    # Project knowledge lookup
     project_terms = (
         "project", "module", "code", "architecture", "dataset", "preprocess",
         "forecast", "stockout", "stock-out", "supplier", "warehouse", "anomaly",
@@ -374,7 +364,7 @@ def answer_explainability_chat(
         except Exception:
             pass
 
-    # --- Does-not-modify guard ---
+    # Does-not-modify guard
     if any(
         term in normalized_question
         for term in ("change", "alter", "modify", "affect the prediction")
@@ -384,7 +374,7 @@ def answer_explainability_chat(
             "change the model, inputs, prediction, or SHAP values."
         )
 
-    # --- Why / explain ---
+    # Why / explain
     if any(
         term in normalized_question
         for term in ("why", "explain", "prediction", "risk")
@@ -396,7 +386,7 @@ def answer_explainability_chat(
             "These explain the model output — not real-world causation."
         )
 
-    # --- Final fallback ---
+    # Final fallback
     try:
         from utils.project_knowledge import search_project_knowledge
         project_answer = search_project_knowledge(question)
@@ -415,34 +405,59 @@ def answer_explainability_chat(
 
 
 # =============================================================================
-# Chat UI
+# The 15 questions — always visible to the user
 # =============================================================================
-def render_chat_suggestions() -> Optional[str]:
-    """Render clickable suggestion chips. Returns the clicked prompt, or None."""
-    suggestions = [
-        "Why was this sample flagged?",
-        "Which features pushed risk upward?",
-        "What is a SHAP contribution?",
-        "Explain the demand forecasting module",
-        "How does supplier risk scoring work?",
-    ]
+QUESTION_POOL: List[str] = [
+    "Why was this sample flagged as high risk?",
+    "Which features pushed the risk upward?",
+    "Which features lowered the risk?",
+    "What is the probability score for this sample?",
+    "What is a SHAP contribution?",
+    "How do I read the local explanation plot?",
+    "What is the difference between global and local explanations?",
+    "Why can't SHAP prove causation?",
+    "Explain the demand forecasting module",
+    "How does the stock-out warning system work?",
+    "How is supplier risk scored?",
+    "What does the anomaly detection module do?",
+    "Which ML models are used in SupplyGuard?",
+    "How is the data preprocessed?",
+    "What technology stack powers this app?",
+]
 
-    st.markdown("**💡 Quick questions:**")
-    cols = st.columns(len(suggestions))
-    for i, (col, suggestion) in enumerate(zip(cols, suggestions)):
+
+def render_all_question_chips(key_prefix: str = "q") -> Optional[str]:
+    """
+    Render ALL 15 questions as clickable chips in a 3-column grid.
+    Returns the clicked question, or None.
+    """
+    st.markdown("**💬 Ask any of these questions:**")
+
+    # Arrange in 3-column grid
+    cols = st.columns(3)
+    for i, question in enumerate(QUESTION_POOL):
+        col = cols[i % 3]
         with col:
-            if st.button(suggestion, key=f"suggest_{i}", use_container_width=True):
-                return suggestion
+            if st.button(
+                question,
+                key=f"{key_prefix}_{i}",
+                use_container_width=True,
+            ):
+                return question
     return None
 
 
+# =============================================================================
+# Chat UI
+# =============================================================================
 def render_explainability_chat(
-    explanation_df: pd.DataFrame,
+    explanation_df: Optional[pd.DataFrame] = None,
     probability: Optional[float] = None,
     global_importance: Optional[pd.DataFrame] = None,
+    dataset_loaded: bool = False,
 ) -> None:
     """
-    Render the Explainability Chat UI.
+    Render the Explainability Chat UI with all 15 questions always visible.
     Answers are grounded in project files and do not modify predictions.
     """
     st.markdown("### 🧠 Explainability Chat")
@@ -453,20 +468,20 @@ def render_explainability_chat(
 
     # --- Session state init ---
     if "explain_chat_history" not in st.session_state:
+        welcome = (
+            "👋 Hi! I can help you understand this prediction, explain "
+            "SHAP values, or look up how any SupplyGuard module works."
+        )
+        if not dataset_loaded:
+            welcome += (
+                "\n\n⚠️ **No prediction loaded yet.** You can still ask about "
+                "project modules, models, or datasets.\n\n"
+                "To unlock prediction-specific answers, load a dataset and "
+                "train the models first."
+            )
+        welcome += "\n\n👇 **Pick a question below or type your own.**"
         st.session_state.explain_chat_history = [
-            {
-                "role": "assistant",
-                "content": (
-                    "👋 Hi! I can help you understand this prediction, explain "
-                    "SHAP values, or look up how any SupplyGuard module works.\n\n"
-                    "**Try asking:**\n"
-                    "- *Why was this sample flagged as high risk?*\n"
-                    "- *Which features pushed the risk upward?*\n"
-                    "- *What does the demand forecasting module do?*\n"
-                    "- *How does SHAP explain the model?*\n"
-                    "- *What is a SHAP contribution?*"
-                ),
-            }
+            {"role": "assistant", "content": welcome}
         ]
 
     # --- Render history ---
@@ -474,14 +489,12 @@ def render_explainability_chat(
         with st.chat_message(message["role"]):
             st.markdown(message["content"])
 
-    # --- Suggestion chips (only if history is just the welcome message) ---
-    user_question: Optional[str] = None
-    if len(st.session_state.explain_chat_history) == 1:
-        user_question = render_chat_suggestions()
+    # --- ALWAYS show all 15 questions (not just on first render) ---
+    user_question: Optional[str] = render_all_question_chips(key_prefix="q")
 
     # --- Chat input ---
     typed_question = st.chat_input(
-        "Ask about this prediction or any SupplyGuard module..."
+        "Or type your own question..."
     )
     if typed_question:
         user_question = typed_question
@@ -496,17 +509,37 @@ def render_explainability_chat(
 
         with st.chat_message("assistant"):
             with st.spinner("Thinking..."):
-                answer = answer_explainability_chat(
-                    question=user_question,
-                    explanation_df=explanation_df,
-                    probability=probability,
-                    global_importance=global_importance,
-                )
+                if explanation_df is None or explanation_df.empty:
+                    try:
+                        from utils.project_knowledge import search_project_knowledge
+                        answer = search_project_knowledge(user_question)
+                        if not answer:
+                            answer = (
+                                "I can only answer **project-related** questions "
+                                "right now because no prediction is loaded.\n\n"
+                                "**Load a dataset** and train the models to unlock:\n"
+                                "- *Why was this sample flagged?*\n"
+                                "- *Which features pushed risk upward?*\n"
+                                "- *What is the probability for this sample?*"
+                            )
+                    except Exception:
+                        answer = (
+                            "Project knowledge module not found. Load a dataset "
+                            "to unlock prediction-specific answers."
+                        )
+                else:
+                    answer = answer_explainability_chat(
+                        question=user_question,
+                        explanation_df=explanation_df,
+                        probability=probability,
+                        global_importance=global_importance,
+                    )
             st.markdown(answer)
 
         st.session_state.explain_chat_history.append(
             {"role": "assistant", "content": answer}
         )
+        st.rerun()
 
     # --- Footer ---
     st.markdown("---")
