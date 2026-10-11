@@ -38,6 +38,14 @@ def test_demand_forecaster_init():
     assert forecaster.best_model is None
 
 
+def test_large_demand_datasets_use_shorter_lightgbm_search():
+    candidates, folds = DemandForecaster._lightgbm_tuning_plan(20_000, 30)
+
+    assert len(candidates) == 2
+    assert folds == 2
+    assert max(candidate["n_estimators"] for candidate in candidates) == 200
+
+
 def test_chronological_split():
     """Test chronological data splitting."""
     df = create_training_data(100)

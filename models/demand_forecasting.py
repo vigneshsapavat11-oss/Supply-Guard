@@ -179,13 +179,10 @@ class DemandForecaster:
         if len(unique_dates) < 4:
             return model, {}
 
-        parameter_candidates = [
-            {"n_estimators": 150, "learning_rate": 0.03, "num_leaves": 15},
-            {"n_estimators": 300, "learning_rate": 0.03, "num_leaves": 31},
-            {"n_estimators": 150, "learning_rate": 0.05, "num_leaves": 31},
-            {"n_estimators": 300, "learning_rate": 0.02, "num_leaves": 63},
-        ]
-        splitter = TimeSeriesSplit(n_splits=min(3, len(unique_dates) - 1))
+        parameter_candidates, fold_count = self._lightgbm_tuning_plan(
+            len(X), len(unique_dates)
+        )
+        splitter = TimeSeriesSplit(n_splits=fold_count)
         fold_indices = list(splitter.split(unique_dates))
         date_values = pd.to_datetime(dates, errors="coerce")
         best_model = model
@@ -219,6 +216,28 @@ class DemandForecaster:
             "cv_folds": len(fold_indices),
             "params": best_params,
         }
+
+    @staticmethod
+    def _lightgbm_tuning_plan(
+        row_count: int, date_count: int
+    ) -> Tuple[List[Dict[str, Any]], int]:
+        """Use a smaller CV search for large datasets to keep training responsive."""
+        if row_count >= 20_000:
+            candidates = [
+                {"n_estimators": 100, "learning_rate": 0.05, "num_leaves": 31},
+                {"n_estimators": 200, "learning_rate": 0.03, "num_leaves": 31},
+            ]
+            requested_folds = 2
+        else:
+            candidates = [
+                {"n_estimators": 150, "learning_rate": 0.03, "num_leaves": 15},
+                {"n_estimators": 300, "learning_rate": 0.03, "num_leaves": 31},
+                {"n_estimators": 150, "learning_rate": 0.05, "num_leaves": 31},
+                {"n_estimators": 300, "learning_rate": 0.02, "num_leaves": 63},
+            ]
+            requested_folds = 3
+
+        return candidates, min(requested_folds, date_count - 1)
     
     def train_all(self, df: pd.DataFrame, progress_callback=None) -> Dict[str, Dict]:
         """

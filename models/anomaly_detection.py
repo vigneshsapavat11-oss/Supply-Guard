@@ -45,7 +45,8 @@ class AnomalyDetector:
         iso_forest = IsolationForest(
             contamination=contamination,
             random_state=RANDOM_SEED,
-            n_estimators=100
+            n_estimators=100,
+            n_jobs=-1,
         )
         
         labels = iso_forest.fit_predict(X_scaled)

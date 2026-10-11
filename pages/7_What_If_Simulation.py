@@ -13,6 +13,46 @@ apply_enterprise_theme()
 st.markdown("# 🔄 What-If Simulation")
 st.markdown("Explore how changes in supply chain parameters affect risk predictions.")
 
+
+# ---------------------------------------------------------------------------
+# Feature alignment helper — fixes "feature names must match" errors
+# ---------------------------------------------------------------------------
+def _get_expected_features(model):
+    """Extract the feature names a trained model expects."""
+    if model is None:
+        return None
+    if hasattr(model, "feature_names_in_"):
+        return list(model.feature_names_in_)
+    if hasattr(model, "booster_"):
+        try:
+            return list(model.booster_.feature_name())
+        except Exception:
+            pass
+    if hasattr(model, "get_booster"):
+        try:
+            return list(model.get_booster().feature_names)
+        except Exception:
+            pass
+    if hasattr(model, "named_steps"):
+        for step in model.named_steps.values():
+            found = _get_expected_features(step)
+            if found is not None:
+                return found
+    return None
+
+
+def _align_features(df: pd.DataFrame, model) -> pd.DataFrame:
+    """Reindex df so its columns match what model was trained on."""
+    expected = _get_expected_features(model)
+    if expected is None:
+        return df
+    aligned = df.copy()
+    for col in expected:
+        if col not in aligned.columns:
+            aligned[col] = 0
+    return aligned.reindex(columns=expected, fill_value=0)
+
+
 if not st.session_state.get("data_loaded"):
     st.warning("⚠️ Please load a dataset first.")
     st.stop()
@@ -96,15 +136,21 @@ if "rolling_mean_7" in scenario_df.columns and "demand" in scenario_df.columns:
 st.markdown("### 📊 Baseline vs Scenario Comparison")
 
 try:
-    baseline_pred = manager.stockout_predictor.predict_risk(baseline_df)
-    scenario_pred = manager.stockout_predictor.predict_risk(scenario_df)
-    
+    # ✅ FIX: align features before predicting
+    model = manager.stockout_predictor.model
+
+    baseline_df_aligned = _align_features(baseline_df, model)
+    scenario_df_aligned = _align_features(scenario_df, model)
+
+    baseline_pred = manager.stockout_predictor.predict_risk(baseline_df_aligned)
+    scenario_pred = manager.stockout_predictor.predict_risk(scenario_df_aligned)
+
     baseline_risk = baseline_pred["stockout_probability"].mean()
     scenario_risk = scenario_pred["stockout_probability"].mean()
-    
+
     baseline_demand = baseline_df["demand"].mean() if "demand" in baseline_df.columns else 0
     scenario_demand = scenario_df["demand"].mean() if "demand" in scenario_df.columns else 0
-    
+
     # Comparison table
     comparison_data = {
         "Metric": ["Average Demand", "Stock-Out Probability", "Risk Level"],
@@ -124,12 +170,12 @@ try:
             "↑" if scenario_risk > baseline_risk else "↓" if scenario_risk < baseline_risk else "="
         ]
     }
-    
+
     st.dataframe(pd.DataFrame(comparison_data), use_container_width=True, hide_index=True)
-    
+
     # Gauge comparison
     col1, col2 = st.columns(2)
-    
+
     with col1:
         fig = go.Figure(go.Indicator(
             mode="gauge+number",
@@ -141,7 +187,7 @@ try:
         ))
         fig.update_layout(height=250, template="plotly_white")
         render_plotly(fig, use_container_width=True)
-    
+
     with col2:
         fig = go.Figure(go.Indicator(
             mode="gauge+number",
@@ -153,7 +199,7 @@ try:
         ))
         fig.update_layout(height=250, template="plotly_white")
         render_plotly(fig, use_container_width=True)
-    
+
     # Interpretation
     st.markdown("### 📝 Interpretation")
     if scenario_risk > baseline_risk:
@@ -162,8 +208,9 @@ try:
         st.success(f"✅ The scenario reduces stock-out risk by {(baseline_risk - scenario_risk) * 100:.2f} percentage points.")
     else:
         st.info("The scenario does not change stock-out risk significantly.")
-    
+
     st.caption("*Note: This is a simulation based on model predictions. Actual outcomes may differ.*")
-    
+
 except Exception as e:
     st.error(f"Simulation failed: {e}")
+    st.exception(e)  # shows full traceback for debugging
