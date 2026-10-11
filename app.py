@@ -7,7 +7,6 @@ Version: See config.APP_VERSION
 """
 
 import logging
-from pathlib import Path
 from typing import Any, Optional, Tuple
 
 import pandas as pd
@@ -18,8 +17,6 @@ from config import (
     APP_SUBTITLE,
     APP_VERSION,
     DATA_DIR,
-    TEAM_MEMBERS,
-    PROJECT_GUIDE,
 )
 from utils.data_preprocessing import load_and_preprocess
 from utils.ui_theme import apply_enterprise_theme
@@ -66,18 +63,22 @@ def df_to_csv_bytes(df: pd.DataFrame) -> bytes:
 
 
 # ---------------------------------------------------------------------------
-# Navigation map — edit filenames to match your pages/ folder
+# Navigation map — matches the actual files in pages/
 # ---------------------------------------------------------------------------
 PAGES = {
     "🏠 Home": "app.py",
-    "📈 Demand Forecasting": "pages/1_Demand_Forecasting.py",
-    "⚠️ Stock-Out Warning": "pages/2_Stockout_Warning.py",
-    "🏭 Supplier Risk": "pages/3_Supplier_Risk.py",
-    "🔍 Anomaly Detection": "pages/4_Anomaly_Detection.py",
-    "📦 Redistribution": "pages/5_Redistribution.py",
-    "🧠 Explainability": "pages/6_Explainability.py",
-    "🌱 Sustainability": "pages/7_Sustainability.py",
-    "🔄 What-If Simulator": "pages/8_WhatIf.py",
+    "📊 Executive Dashboard": "pages/1_Executive_Dashboard.py",
+    "📈 Demand Forecasting": "pages/2_Demand_Forecasting.py",
+    "⚠️ Stockout Risk": "pages/3_Stockout_Risk.py",
+    "🏭 Supplier Risk": "pages/4_Supplier_Risk.py",
+    "🔍 Anomaly Detection": "pages/5_Anomaly_Detection.py",
+    "📦 Warehouse Optimization": "pages/6_Warehouse_Optimization.py",
+    "🔄 What-If Simulation": "pages/7_What_If_Simulation.py",
+    "🧠 Explainable AI": "pages/8_Explainable_AI.py",
+    "🌱 Sustainability": "pages/9_Sustainability.py",
+    "📋 Model Evaluation": "pages/10_Model_Evaluation.py",
+    "🧪 Research Experiments": "pages/11_Research_Experiments.py",
+    "ℹ️ About": "pages/12_About.py",
 }
 
 
@@ -130,14 +131,14 @@ def render_sidebar() -> Tuple[str, Optional[Any]]:
             try:
                 st.page_link(path, label=label, use_container_width=True)
             except Exception:
-                # Page not found yet — skip silently (helps during dev)
                 st.caption(f"• {label} (coming soon)")
 
         st.markdown("---")
-        st.markdown("### 👥 Team")
-        for member in TEAM_MEMBERS:
-            st.caption(f"• {member}")
-        st.caption(f"\n**Guide:** {PROJECT_GUIDE}")
+        st.markdown("### ℹ️ About")
+        st.caption(
+            "SupplyGuard is an Explainable AI framework for risk-aware "
+            "and sustainable supply chain management."
+        )
 
         return data_source, uploaded_file
 
