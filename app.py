@@ -18,8 +18,6 @@ from config import (
     APP_SUBTITLE,
     APP_VERSION,
     DATA_DIR,
-    TEAM_MEMBERS,
-    PROJECT_GUIDE,
 )
 from utils.data_preprocessing import load_and_preprocess
 from utils.ui_theme import apply_enterprise_theme
@@ -134,10 +132,11 @@ def render_sidebar() -> Tuple[str, Optional[Any]]:
                 st.caption(f"• {label} (coming soon)")
 
         st.markdown("---")
-        st.markdown("### 👥 Team")
-        for member in TEAM_MEMBERS:
-            st.caption(f"• {member}")
-        st.caption(f"\n**Guide:** {PROJECT_GUIDE}")
+        st.markdown("### ℹ️ About")
+        st.caption(
+            "SupplyGuard is an Explainable AI framework for risk-aware "
+            "and sustainable supply chain management."
+        )
 
         return data_source, uploaded_file
 
@@ -429,6 +428,10 @@ def main() -> None:
     init_session_state()
     render_hero()
     data_source, uploaded_file = render_sidebar()
+
+    # If the user uploaded a file, load it immediately
+    if data_source == "Upload CSV" and uploaded_file is not None and not st.session_state.data_loaded:
+        load_data(data_source, uploaded_file)
 
     if st.session_state.data_loaded:
         render_dataset_status()
