@@ -107,7 +107,7 @@ def init_session_state() -> None:
 # ---------------------------------------------------------------------------
 # Sidebar
 # ---------------------------------------------------------------------------
-def render_sidebar() -> Tuple[str, Optional[Any]]:
+def render_sidebar() -> Tuple[str, Optional[Any], bool]:
     """Render the sidebar with dataset controls + navigation."""
     with st.sidebar:
         st.caption(f"v{APP_VERSION}")
@@ -126,6 +126,13 @@ def render_sidebar() -> Tuple[str, Optional[Any]]:
         if data_source == "Upload CSV":
             uploaded_file = st.file_uploader("Upload CSV file", type=["csv"])
 
+        train_requested = st.button(
+            "Load & Train",
+            key="sidebar_load_train",
+            type="primary",
+            use_container_width=True,
+        )
+
         st.markdown("---")
         st.markdown("### 🧭 Navigation")
         for label, path in PAGES.items():
@@ -141,7 +148,7 @@ def render_sidebar() -> Tuple[str, Optional[Any]]:
             "and sustainable supply chain management."
         )
 
-        return data_source, uploaded_file
+        return data_source, uploaded_file, train_requested
 
 
 # ---------------------------------------------------------------------------
@@ -350,9 +357,6 @@ def render_dataset_status() -> None:
     st.markdown("---")
     st.markdown("### 📊 Dataset Status")
 
-    if st.button("Load & Train", use_container_width=True, type="primary"):
-        train_models(df)
-
     col1, col2, col3, col4 = st.columns(4)
     col1.metric("Rows", f"{report['rows_after']:,}")
     col2.metric("Columns", f"{len(df.columns)}")
@@ -435,7 +439,7 @@ def render_empty_state() -> None:
 def main() -> None:
     init_session_state()
     render_hero()
-    data_source, uploaded_file = render_sidebar()
+    data_source, uploaded_file, train_requested = render_sidebar()
 
     # Store the uploaded file in session so buttons can access it
     if uploaded_file is not None:
@@ -450,6 +454,12 @@ def main() -> None:
                     st.success(f"✅ Dataset loaded: {len(df):,} rows")
     elif data_source == "Use Sample Dataset":
         st.session_state["_current_uploaded_file"] = None
+
+    if train_requested:
+        success, df, _, _ = load_data(data_source, uploaded_file)
+        if not success:
+            st.stop()
+        train_models(df)
 
     if st.session_state.data_loaded:
         render_dataset_status()
