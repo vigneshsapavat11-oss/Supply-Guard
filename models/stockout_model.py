@@ -42,6 +42,7 @@ class StockoutPredictor:
         self.metrics: Dict = {}
         self.threshold = 0.5
         self.label_source = ""
+        self.rule_based_only = False
         
     def create_stockout_label(self, df: pd.DataFrame,
                                horizon_days: int = 7) -> pd.Series:
@@ -124,6 +125,7 @@ class StockoutPredictor:
                   progress_callback=None) -> Dict[str, Dict]:
         """Train all classification models."""
         df = df.copy()
+        self.rule_based_only = False
         if "stockout_label" not in df.columns:
             df["stockout_label"] = self.create_stockout_label(df, horizon_days)
             self.label_source = "inventory-demand rule"
@@ -135,15 +137,26 @@ class StockoutPredictor:
             self.label_source = "provided stockout_label"
             if len(labels) < 2:
                 derived_labels = self.create_stockout_label(df, horizon_days)
-                if derived_labels.nunique() < 2:
-                    return {"error": "Provided stockout_label has one class and the inventory-demand rule also produces one class."}
                 df["stockout_label"] = derived_labels
                 self.label_source = "inventory-demand rule (provided label had one class)"
         
         # Check class balance
         class_counts = df["stockout_label"].value_counts()
+        if class_counts.empty:
+            return {"error": "No valid stockout labels could be created from this dataset."}
         if len(class_counts) < 2:
-            return {"error": "Only one class present in stock-out labels. Cannot train classifier."}
+            self.rule_based_only = True
+            self.results = {}
+            self.model = None
+            self.model_name = None
+            self.metrics = {}
+            self.feature_names = []
+            return {
+                "rule_based": {
+                    "label": int(class_counts.index[0]),
+                    "rows": len(df),
+                }
+            }
         
         X, y = self.prepare_features(df)
         
@@ -206,7 +219,30 @@ class StockoutPredictor:
     def predict_risk(self, df: pd.DataFrame) -> pd.DataFrame:
         """Predict stock-out risk for each row."""
         if self.model is None:
-            raise ValueError("No trained model available.")
+            if not self.rule_based_only:
+                raise ValueError("No trained model available.")
+
+            result = df.copy()
+            result["stockout_label"] = self.create_stockout_label(result)
+            result["risk_level"] = result["stockout_label"].map({
+                0: "LOW",
+                1: "CRITICAL",
+            })
+            result["recommended_action"] = result["risk_level"].map({
+                "LOW": "Monitor regularly",
+                "CRITICAL": "Emergency replenishment required",
+            })
+            expected_daily = (
+                result["rolling_mean_7"].fillna(result[self.target_col])
+                if "rolling_mean_7" in result.columns
+                else result[self.target_col]
+            )
+            result["days_of_inventory"] = np.where(
+                expected_daily > 0,
+                result["inventory"] / expected_daily,
+                np.nan,
+            )
+            return result
         
         X, _ = self.prepare_features(df)
         probabilities = self.model.predict_proba(X)[:, 1]

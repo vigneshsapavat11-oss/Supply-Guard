@@ -21,7 +21,7 @@ from config import (
 from utils.data_preprocessing import load_and_preprocess
 from utils.ui_theme import apply_enterprise_theme
 from utils.validation import validate_schema, raise_if_invalid
-from models.model_manager import get_model_manager
+from models.model_manager import get_model_manager, reset_model_manager
 
 
 # ---------------------------------------------------------------------------
@@ -188,6 +188,10 @@ def load_data(
                 f"{schema_report['missing_recommended']}. "
                 "Some modules may be unavailable."
             )
+
+        reset_model_manager()
+        st.session_state.models_trained = False
+        st.session_state.training_status = {}
 
         # Persist state
         st.session_state.processed_df = df
@@ -419,9 +423,9 @@ def render_empty_state() -> None:
         | `date` | Transaction date | Recommended |
         | `product_id` | Product identifier | Recommended |
         | `warehouse` | Warehouse identifier | Recommended |
-        | `supplier_id` | Supplier identifier | Recommended |
-        | `demand` | Target variable (demand) | Required for forecasting |
-        | `inventory` | Current inventory level | Required for stock-out |
+        | `supplier_id` | Supplier identifier | Required for Supplier Risk |
+        | `demand` | Target variable (demand) | Required for forecasting and risk analysis |
+        | `inventory` | Current inventory level | Required for stock-out and warehouse analysis |
         | `price` | Product price | Optional |
         | `promotion` | Promotion flag (0/1) | Optional |
         | `holiday` | Holiday flag (0/1) | Optional |

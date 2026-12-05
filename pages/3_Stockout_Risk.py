@@ -64,11 +64,42 @@ if not st.session_state.get("data_loaded"):
 df = st.session_state.processed_df
 manager = get_model_manager()
 
-if manager.stockout_predictor is None or manager.stockout_predictor.model is None:
+if manager.stockout_predictor is None:
     st.warning("⚠️ Stock-out model not trained. Please train models from the main page.")
     st.stop()
 
 predictor = manager.stockout_predictor
+if predictor.model is None and predictor.rule_based_only:
+    st.warning(
+        "The inventory-demand rule gives every row the same label, so a classifier "
+        "cannot be trained. Showing transparent rule-based alerts instead; these "
+        "are not model probabilities."
+    )
+    risk_df = predictor.predict_risk(df)
+    flagged = int((risk_df["stockout_label"] == 1).sum())
+    col1, col2 = st.columns(2)
+    col1.metric("Rows analyzed", f"{len(risk_df):,}")
+    col2.metric("Rule-based stockout alerts", f"{flagged:,}")
+
+    display_cols = [
+        column for column in [
+            "date", "product_id", "warehouse", "demand", "inventory",
+            "days_of_inventory", "stockout_label", "risk_level",
+            "recommended_action",
+        ] if column in risk_df.columns
+    ]
+    st.dataframe(risk_df[display_cols], use_container_width=True)
+    st.download_button(
+        "📥 Download Rule-Based Alerts",
+        risk_df[display_cols].to_csv(index=False).encode("utf-8"),
+        "stockout_rule_based_alerts.csv",
+        "text/csv",
+    )
+    st.stop()
+
+if predictor.model is None:
+    st.warning("⚠️ Stock-out model could not be trained. Please check the model status on the main page.")
+    st.stop()
 
 # Model comparison
 st.markdown("### 📊 Model Comparison")

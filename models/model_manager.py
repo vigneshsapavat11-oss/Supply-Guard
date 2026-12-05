@@ -12,6 +12,8 @@ from models.supplier_risk import SupplierRiskPredictor
 from models.anomaly_detection import AnomalyDetector
 from models.warehouse_optimization import WarehouseOptimizer
 
+_MODEL_MANAGER_SESSION_KEY = "_supplyguard_model_manager"
+
 
 class ModelManager:
     """
@@ -92,6 +94,10 @@ class ModelManager:
                 )
                 if "error" in results["stockout"]:
                     self.training_status["stockout"] = f"unavailable: {results['stockout']['error']}"
+                elif self.stockout_predictor.rule_based_only:
+                    self.training_status["stockout"] = (
+                        "complete (rule-based inventory alerts; labels contain one class)"
+                    )
                 elif self.stockout_predictor.label_source != "provided stockout_label":
                     self.training_status["stockout"] = f"complete (rule-derived labels: {self.stockout_predictor.label_source})"
                 else:
@@ -165,7 +171,15 @@ class ModelManager:
         )
 
 
-@st.cache_resource(show_spinner=False)
-def get_model_manager():
-    """Get or create the global model manager."""
-    return ModelManager()
+def get_model_manager() -> ModelManager:
+    """Get or create the model manager for the current Streamlit session."""
+    if _MODEL_MANAGER_SESSION_KEY not in st.session_state:
+        st.session_state[_MODEL_MANAGER_SESSION_KEY] = ModelManager()
+    return st.session_state[_MODEL_MANAGER_SESSION_KEY]
+
+
+def reset_model_manager() -> ModelManager:
+    """Discard models trained for a previously loaded dataset."""
+    manager = ModelManager()
+    st.session_state[_MODEL_MANAGER_SESSION_KEY] = manager
+    return manager

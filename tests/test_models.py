@@ -6,7 +6,7 @@ import numpy as np
 from models.demand_forecasting import DemandForecaster
 from models.stockout_model import StockoutPredictor
 from models.anomaly_detection import AnomalyDetector
-from models.model_manager import ModelManager
+from models.model_manager import ModelManager, get_model_manager, reset_model_manager
 
 
 def create_training_data(n=200):
@@ -168,6 +168,27 @@ def test_stockout_training_uses_provided_binary_labels():
     assert predictor.label_source == "provided stockout_label"
 
 
+def test_stockout_uses_rule_based_alerts_when_labels_have_one_class():
+    df = pd.DataFrame({
+        "date": pd.date_range("2024-01-01", periods=5),
+        "demand": [100, 110, 90, 105, 95],
+        "inventory": [0, 10, 5, 0, 15],
+    })
+    predictor = StockoutPredictor()
+
+    results = predictor.train_all(df)
+    risk_df = predictor.predict_risk(df)
+
+    assert "rule_based" in results
+    assert predictor.rule_based_only
+    assert predictor.model is None
+    assert risk_df["stockout_label"].eq(1).all()
+    assert risk_df["risk_level"].eq("CRITICAL").all()
+    assert risk_df["recommended_action"].eq(
+        "Emergency replenishment required"
+    ).all()
+
+
 def test_stockout_uses_rule_labels_when_provided_flag_has_one_class():
     df = pd.DataFrame({
         "date": pd.date_range("2024-01-01", periods=300),
@@ -249,6 +270,24 @@ def test_model_manager_accepts_transparently_labeled_completed_modules():
     }
 
     assert manager.is_trained()
+
+
+def test_model_manager_is_session_scoped_and_reset_for_new_dataset(monkeypatch):
+    first_session = {}
+    monkeypatch.setattr("models.model_manager.st.session_state", first_session)
+
+    first_manager = get_model_manager()
+    assert get_model_manager() is first_manager
+
+    first_manager.demand_forecaster = object()
+    reset_model_manager()
+    replacement_manager = get_model_manager()
+    assert replacement_manager is not first_manager
+    assert replacement_manager.demand_forecaster is None
+
+    second_session = {}
+    monkeypatch.setattr("models.model_manager.st.session_state", second_session)
+    assert get_model_manager() is not replacement_manager
 
 
 def test_anomaly_detection():

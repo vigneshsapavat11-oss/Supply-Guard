@@ -21,7 +21,13 @@ df = st.session_state.processed_df
 manager = get_model_manager()
 
 if manager.supplier_predictor is None or manager.supplier_predictor.model is None:
-    st.warning("⚠️ Supplier risk model not trained. Please train models from the main page.")
+    supplier_status = manager.get_status().get("supplier")
+    st.warning(
+        "⚠️ Supplier risk analysis is unavailable for this dataset. "
+        "A supplier_id column with real supplier identifiers is required."
+    )
+    if supplier_status:
+        st.caption(f"Training status: {supplier_status}")
     st.stop()
 
 predictor = manager.supplier_predictor
